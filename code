@@ -1,0 +1,437 @@
+#include "main.h"
+
+#include "wizchip_port.h"
+#include "tcp_server.h"
+#include <HX711.h>
+
+#define BUFFER_SIZE
+
+SPI_HandleTypeDef hspi2;
+
+USART_HandleTypeDef husart1;
+USART_HandleTypeDef husart3;
+UART_HandleTypeDef huart6;
+
+hx711_t hx711L1;
+hx711_t hx711L2;
+hx711_t hx711P;
+
+uint8_t transmitBuffer[BUFFER_SIZE];
+uint8_t receiveBuffer[BUFFER_SIZE];
+
+uint16_t timeA = 10000;
+uint16_t timeS = 10000;
+uint8_t lighting = 0;
+uint16_t force = 1000;
+
+uint8_t left_door = 0;
+uint8_t right_door = 0;
+uint8_t drone = 0;
+uint8_t top_trap = 0;
+uint8_t bottom_trap = 0;
+uint8_t response[] = {left_door, right_door, drone, top_trap, bottom_trap, lighting};
+
+uint16_t temp = 0;
+uint16_t wind_speed = 0;
+uint16_t wind_direction = 0;
+
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+static void MX_SPI2_Init(void);
+static void MX_USART1_Init(void);
+static void MX_USART3_Init(void);
+static void MX_USART6_UART_Init(void);
+
+
+ 
+int main(void)
+{
+  HAL_Init();
+
+  SystemClock_Config();
+
+  MX_GPIO_Init();
+  MX_SPI2_Init();        //Ethernet
+  MX_USART1_Init(); 	 //RS232
+  MX_USART3_Init(); 	 //Drone power
+  MX_USART6_UART_Init(); //Lighting
+
+  hx711_init(hx711L1, GPIOA, GPIO_PIN_5, GPIOA, GPIO_PIN_4);
+  hx711_init(hx711L2, GPIOA, GPIO_PIN_3, GPIOA, GPIO_PIN_2);
+  hx711_init(hx711P, GPIOA, GPIO_PIN_1, GPIOA, GPIO_PIN_0);
+  
+  set_gain(hx711L1, 128, 32);
+  set_gain(hx711L2, 128, 32);
+  set_gain(hx711P, 128, 32);
+  
+  set_scale(hx711L1, 1, 1);
+  set_scale(hx711L2, 1, 1);
+  set_scale(hx711P, 1, 1);
+  
+  if (W5500_Init() != 0)
+  	  Error_Handler();
+
+  tcp_server_blocking_loop();
+}
+
+void SystemClock_Config(void)
+{
+  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+
+  __HAL_RCC_PWR_CLK_ENABLE();
+  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
+  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
+                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+
+ 
+static void MX_SPI2_Init(void)
+{
+  hspi2.Instance = SPI2;
+  hspi2.Init.Mode = SPI_MODE_MASTER;
+  hspi2.Init.Direction = SPI_DIRECTION_2LINES;
+  hspi2.Init.DataSize = SPI_DATASIZE_8BIT;
+  hspi2.Init.CLKPolarity = SPI_POLARITY_LOW;
+  hspi2.Init.CLKPhase = SPI_PHASE_1EDGE;
+  hspi2.Init.NSS = SPI_NSS_HARD_OUTPUT;
+  hspi2.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
+  hspi2.Init.FirstBit = SPI_FIRSTBIT_MSB;
+  hspi2.Init.TIMode = SPI_TIMODE_DISABLE;
+  hspi2.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+  hspi2.Init.CRCPolynomial = 10;
+  if (HAL_SPI_Init(&hspi2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+static void MX_USART1_Init(void)
+{
+  husart1.Instance = USART1;
+  husart1.Init.BaudRate = 115200;
+  husart1.Init.WordLength = USART_WORDLENGTH_8B;
+  husart1.Init.StopBits = USART_STOPBITS_1;
+  husart1.Init.Parity = USART_PARITY_NONE;
+  husart1.Init.Mode = USART_MODE_TX_RX;
+  husart1.Init.CLKPolarity = USART_POLARITY_LOW;
+  husart1.Init.CLKPhase = USART_PHASE_1EDGE;
+  husart1.Init.CLKLastBit = USART_LASTBIT_DISABLE;
+  if (HAL_USART_Init(&husart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+static void MX_USART3_Init(void)
+{
+  husart3.Instance = USART3;
+  husart3.Init.BaudRate = 115200;
+  husart3.Init.WordLength = USART_WORDLENGTH_8B;
+  husart3.Init.StopBits = USART_STOPBITS_1;
+  husart3.Init.Parity = USART_PARITY_NONE;
+  husart3.Init.Mode = USART_MODE_TX_RX;
+  husart3.Init.CLKPolarity = USART_POLARITY_LOW;
+  husart3.Init.CLKPhase = USART_PHASE_1EDGE;
+  husart3.Init.CLKLastBit = USART_LASTBIT_DISABLE;
+  if (HAL_USART_Init(&husart3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+
+
+static void MX_USART6_UART_Init(void)
+{
+  huart6.Instance = USART6;
+  huart6.Init.BaudRate = 115200;
+  huart6.Init.WordLength = UART_WORDLENGTH_8B;
+  huart6.Init.StopBits = UART_STOPBITS_1;
+  huart6.Init.Parity = UART_PARITY_NONE;
+  huart6.Init.Mode = UART_MODE_TX_RX;
+  huart6.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart6.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+static void MX_GPIO_Init(void)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13|GPIO_PIN_14|GPIO_PIN_15|GPIO_PIN_0
+                          |GPIO_PIN_1|GPIO_PIN_2|GPIO_PIN_3|GPIO_PIN_4
+                          |GPIO_PIN_5|GPIO_PIN_9, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_1|GPIO_PIN_3|GPIO_PIN_5, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);
+
+  /*Configure GPIO pins : PC13 PC14 PC15 PC0
+                           PC1 PC2 PC3 PC4
+                           PC5 PC9 */
+  GPIO_InitStruct.Pin = GPIO_PIN_13|GPIO_PIN_14|GPIO_PIN_15|GPIO_PIN_0
+                          |GPIO_PIN_1|GPIO_PIN_2|GPIO_PIN_3|GPIO_PIN_4
+                          |GPIO_PIN_5|GPIO_PIN_9;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PA0 PA4 */
+  GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_4;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PA1 PA3 PA5 */
+  GPIO_InitStruct.Pin = GPIO_PIN_1|GPIO_PIN_3|GPIO_PIN_5;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : PA2 */
+  GPIO_InitStruct.Pin = GPIO_PIN_2;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING;
+  
+ 
+GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : PB0 PB1 PB2 PB10
+                           PB3 PB4 PB5 PB6
+                           PB7 */
+  GPIO_InitStruct.Pin = GPIO_PIN_0|GPIO_PIN_1|GPIO_PIN_2|GPIO_PIN_10
+                          |GPIO_PIN_3|GPIO_PIN_4|GPIO_PIN_5|GPIO_PIN_6
+                          |GPIO_PIN_7;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : PB9 */
+  GPIO_InitStruct.Pin = GPIO_PIN_9;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+}
+
+float measure_weight(hx711_t hx711){
+	long weight = 0;
+	// Measure the weight for channel A
+	weight = get_weight(&hx711, 10, CHANNEL_A);
+	// Weight cannot be negative
+	weight = (weight < 0) ? 0 : weight;
+
+	return weight;
+}
+
+void stationStatus(void) {
+	left_door = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_1) == GPIO_PIN_SET) ? 0 : 1;
+    right_door = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) == GPIO_PIN_SET) ? 0 : 1;
+    drone = (measure_weight(hx711P)) ? 1 : 0;
+    top_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5) == GPIO_PIN_SET) || (measure_weight(hx711L1) > force) ? 0 : 1;
+    bottom_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_SET) || (measure_weight(hx711L2)/ > force) ? 0 : 1;
+
+    return response;
+}
+
+void stateOfEnvironment(void) {
+
+    HAL_UART_Receive_IT(&huart1, receiveBuffer, BUFFER_SIZE);
+
+    return receiveBuffer;
+}
+
+
+ 
+void actuator(uint8_t direction) {
+    if (direction == 1) {
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_9, GPIO_PIN_RESET);
+    } else {
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_6, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_9, GPIO_PIN_SET);
+    }
+}
+
+void stepperMotor(uint8_t direction) {
+    uint16_t t = 0;
+    if (direction == 1) {
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4, GPIO_PIN_SET);
+    } else {
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_4, GPIO_PIN_RESET);
+    }
+
+    while (t < timeS) {
+        uint8_t top_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5) == GPIO_PIN_SET) || (measure_weight(hx711L1) > force) ? 0 : 1;
+        uint8_t bottom_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_SET) || (measure_weight(hx711L2) > force) ? 0 : 1;
+
+        if (top_trap == 1 || bottom_trap == 1) {
+            if (top_trap == 1) {
+                HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_SET);
+            }
+            if (bottom_trap == 1) {
+                HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, GPIO_PIN_SET);
+            }
+
+            HAL_Delay(1); // Ждать 1 мс
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_RESET);
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, GPIO_PIN_RESET);
+        } else {
+            break; // Выход из цикла, если обе ловушки закрыты
+        }
+
+        t++;
+    }
+}
+
+void preparationTakeoff(void) {
+    uint8_t left_door, right_door;
+    uint8_t k = 0;
+
+    HAL_UART_Transmit_IT(&huart3, "OFF", 3); //Off drone power
+    HAL_UART_Transmit_IT(&huart6, "ON", 2);  //On lighting
+
+    while (k < 3) {
+        left_door = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_1) == GPIO_PIN_SET) ? 0 : 1;
+        right_door = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) == GPIO_PIN_SET) ? 0 : 1;
+
+
+        if (left_door == 0 || right_door == 0) {
+            actuator(1);
+            HAL_Delay(timeA); // Ждать время timeA мс
+        }
+        k++;
+    }
+
+    if (left_door == 0 || right_door == 0) {
+        uint8_t msg[] = "Error open door";
+    }
+
+    k = 0;
+    while (k < 3) {
+        uint8_t top_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5) == GPIO_PIN_SET) || (measure_weight(hx711L1) > force) ? 0 : 1;
+        uint8_t bottom_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_SET) || (measure_weight(hx711L2) > force) ? 0 : 1;
+
+        if (top_trap == 0 || bottom_trap == 0) {
+            stepperMotor(1);
+        }
+        k++;
+    }
+
+    if (top_trap == 0 || bottom_trap == 0) {
+        uint8_t msg[] = "Error open trap";
+    }
+
+    // Проверка состояния верхней и нижней ловушки
+    if (top_trap == 1 && bottom_trap == 1) {
+        uint8_t msg[] = "Preparations for takeoff are complete";
+    }
+    return msg;
+}
+
+void fixAndClose(void) {
+    uint8_t drone = (measure_weight(hx711P) > 0) ? 1 : 0;
+    uint8_t k = 0;
+
+    if (drone == 0) {
+        uint8_t msg[] = "Drone is missing";
+    } else {
+        // Закрытие ловушек
+        k = 0;
+        while (k < 3) {
+            uint8_t top_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5) == GPIO_PIN_SET) || (measure_weight(hx711L1) > force) ? 0 : 1;
+            uint8_t bottom_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_SET) || (measure_weight(hx711L2) > force) ? 0 : 1;
+
+            if (top_trap == 1 || bottom_trap == 1) {
+                stepperMotor(0);
+            }
+            k++;
+        }
+
+        if (top_trap == 1 || bottom_trap == 1) {
+            uint8_t msg[] = "Error close trap";        }
+
+        
+ 
+	  // Закрытие створок
+        k = 0;
+        while (k < 3) {
+            uint8_t left_door = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_1) == GPIO_PIN_SET) ? 0 : 1;
+            uint8_t right_door = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) == GPIO_PIN_SET) ? 0 : 1;
+
+            if (left_door == 1 || right_door == 1) {
+                actuator(0);
+                HAL_Delay(timeA); // Ждать время timeA мс
+            }
+            k++;
+        }
+
+        if (left_door == 1 || right_door == 1) {
+            uint8_t msg[] = "Error close door";
+        }
+
+        // Проверка состояния верхней и нижней ловушки после закрытия
+        uint8_t top_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5) == GPIO_PIN_SET) || (measure_weight(hx711L1) > force) ? 0 : 1;
+        uint8_t bottom_trap = (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7) == GPIO_PIN_SET) || (measure_weight(hx711L2) > force) ? 0 : 1;
+
+        if (top_trap == 0 && bottom_trap == 0) {
+            uint8_t msg[] = "Closed and fixed";  
+        }
+        HAL_UART_Transmit_IT(&huart3, "ON", 3);  //On drone power
+        HAL_UART_Transmit_IT(&huart6, "OFF", 2); //Off lighting
+    }
+    return msg;
+}
+
+void Error_Handler(void)
+{
+  
+  __disable_irq();
+  while (1)
+  {
+  }
+}
+
+#ifdef  USE_FULL_ASSERT
+void assert_failed(uint8_t *file, uint32_t line)
+{
+}
+#endif
